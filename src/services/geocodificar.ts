@@ -141,8 +141,33 @@ async function candidatosOsm(
       fuente: 'osm' as const,
       distanciaCentro: distanciaMetros(punto, localidad.centroide),
       conAltura: Boolean(r.address?.house_number),
+      calle: r.address?.road,
     }
   })
+}
+
+/**
+ * Cuando Georef da varios lugares para la misma dirección (pasa mucho cuando la numeración
+ * se repite en distintos tramos de una calle), se consulta OpenStreetMap: si conoce ese número
+ * exacto en esa misma calle, se usa su punto, que es más preciso.
+ */
+async function desempatarConOsm(texto: string, grupos: Candidato[], localidad: Localidad): Promise<Candidato | null> {
+  let osm: Awaited<ReturnType<typeof candidatosOsm>>
+  try {
+    osm = await candidatosOsm(texto, localidad)
+  } catch {
+    return null
+  }
+  const callesGeoref = grupos.map((g) => palabrasCalle(g.calle ?? '').split(' ').filter(Boolean))
+  const mismaCalle = (calleOsm?: string) => {
+    const palabras = palabrasCalle(calleOsm ?? '').split(' ').filter(Boolean)
+    return callesGeoref.some((c) => c.some((w) => palabras.includes(w)))
+  }
+  const exacto = osm.find((o) => o.conAltura && mismaCalle(o.calle))
+  if (!exacto) return null
+  // Se conserva el texto prolijo de Georef (el de la opción más cercana al punto de OSM).
+  const cercano = [...grupos].sort((a, b) => distanciaMetros(a, exacto) - distanciaMetros(b, exacto))[0]
+  return { lat: exacto.lat, lon: exacto.lon, etiqueta: cercano.etiqueta, fuente: 'osm', distanciaCentro: exacto.distanciaCentro }
 }
 
 type ResultadoGeo = Pick<Parada, 'estado' | 'ubicacion' | 'etiqueta' | 'fuente' | 'motivo' | 'candidatos'>
@@ -163,6 +188,10 @@ export async function geocodificar(texto: string, localidad: Localidad): Promise
     const mejor = grupos[0]
     const base = { ubicacion: { lat: mejor.lat, lon: mejor.lon }, etiqueta: mejor.etiqueta, fuente: mejor.fuente }
     if (grupos.length > 1) {
+      const elegido = await desempatarConOsm(texto, grupos, localidad)
+      if (elegido && !(barrio && elegido.distanciaCentro > RADIO_BARRIO_M)) {
+        return { ubicacion: { lat: elegido.lat, lon: elegido.lon }, etiqueta: elegido.etiqueta, fuente: 'osm', estado: 'ok' }
+      }
       return {
         ...base,
         estado: 'dudosa',

@@ -12,6 +12,16 @@ import type {
 } from './types'
 import { Mapa } from './components/Mapa'
 import { useDialogo } from './components/Dialogo'
+import { Ayuda, Bienvenida, GuiaContexto } from './components/Guia'
+import { cargarGuia, guardarGuia, ORDEN_AYUDAS, type EstadoGuia, type IdAyuda } from './lib/guia'
+import {
+  EJEMPLO_DIRECCIONES,
+  EJEMPLO_LOCALIDAD,
+  EJEMPLO_PROVINCIA,
+  EJEMPLO_REPARTIDORES,
+  EJEMPLO_SALIDA,
+} from './lib/ejemplo'
+import { obtenerLocalidades } from './services/georef'
 import { PasoConfiguracion } from './components/PasoConfiguracion'
 import { CargaDirecciones, type NuevaDireccion } from './components/CargaDirecciones'
 import { RevisionDirecciones } from './components/RevisionDirecciones'
@@ -82,6 +92,11 @@ export default function App() {
   const [soloRepartidor, setSoloRepartidor] = useState<string | null>(null)
   const [vistaMapa, setVistaMapa] = useState(false) // en celular: alternar panel / mapa
   const { preguntar, dialogo } = useDialogo()
+  const [guia, setGuia] = useState<EstadoGuia>(cargarGuia)
+  const [ayudaAbierta, setAyudaAbierta] = useState(false) // cartel abierto desde el botón "?"
+  const [cargandoEjemplo, setCargandoEjemplo] = useState(false)
+
+  useEffect(() => guardarGuia(guia), [guia])
 
   // Guardar todo en el navegador.
   useEffect(() => {
@@ -99,8 +114,8 @@ export default function App() {
   }, [localidad])
 
   const buscar = useCallback(
-    async (lista: { id: string; busqueda: string }[]) => {
-      const loc = localidadRef.current
+    async (lista: { id: string; busqueda: string }[], localidadExplicita?: Localidad) => {
+      const loc = localidadExplicita ?? localidadRef.current
       if (!loc || !lista.length) return
       const ids = new Set(lista.map((x) => x.id))
       setParadas((ps) => ps.map((x) => (ids.has(x.id) ? { ...x, estado: 'buscando' } : x)))
@@ -119,7 +134,7 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const agregar = (items: NuevaDireccion[]) => {
+  const agregar = (items: NuevaDireccion[], localidadExplicita?: Localidad) => {
     const nuevas: Parada[] = items.map((it) => {
       const { busqueda, detalle } = limpiarDireccion(it.texto)
       return {
@@ -131,7 +146,7 @@ export default function App() {
       }
     })
     setParadas((ps) => [...ps, ...nuevas])
-    buscar(nuevas)
+    buscar(nuevas, localidadExplicita)
   }
 
   const agregarUbicada = (texto: string, c: Candidato) => {
@@ -239,6 +254,53 @@ export default function App() {
     setPaso(localidad && salida && repartidores.some((x) => x.activo) ? 'direcciones' : 'config')
   }
 
+  const cargarEjemplo = async () => {
+    if (paradas.length || salida) {
+      const r = await preguntar({
+        titulo: '¿Cargar el reparto de ejemplo?',
+        mensaje: (
+          <p>
+            Reemplaza la localidad, el punto de salida{paradas.length ? ` y las ${paradas.length} direcciones cargadas` : ''}{' '}
+            por un reparto de muestra en Bahía Blanca. Tus repartidores se mantienen.
+          </p>
+        ),
+        textoAceptar: 'Cargar ejemplo',
+        peligro: paradas.length > 0,
+      })
+      if (r !== 'aceptar') return
+    }
+    setCargandoEjemplo(true)
+    try {
+      const loc = (await obtenerLocalidades(EJEMPLO_PROVINCIA)).find((l) => l.id === EJEMPLO_LOCALIDAD)
+      if (!loc) throw new Error('sin localidad')
+      setLocalidad(loc)
+      setSalida(EJEMPLO_SALIDA)
+      setVuelve(false)
+      if (!repartidores.length) setRepartidores(EJEMPLO_REPARTIDORES)
+      setResultado(null)
+      setFirmaResultado('')
+      setSeleccionada(null)
+      setSoloRepartidor(null)
+      setParadas([])
+      agregar(EJEMPLO_DIRECCIONES, loc)
+      setPaso('direcciones')
+      setVistaMapa(false)
+    } catch {
+      await preguntar({
+        titulo: 'No se pudo cargar el ejemplo',
+        mensaje: <p>Revisá la conexión a internet y probá de nuevo.</p>,
+        textoAceptar: 'Entendido',
+      })
+    } finally {
+      setCargandoEjemplo(false)
+    }
+  }
+
+  const cerrarBienvenida = (cambios: Partial<EstadoGuia>) => {
+    setGuia((g) => ({ ...g, bienvenidaVista: true, ...cambios }))
+    setAyudaAbierta(false)
+  }
+
   const clickMapa = (p: LatLon) => {
     if (marcando === 'salida') setSalida({ ...p, etiqueta: 'Punto marcado en el mapa' })
     else if (marcando) {
@@ -330,6 +392,35 @@ export default function App() {
           : 'No hay repartidores cargados: agregá al menos uno para seguir.'
         : ''
 
+  const condicionAyuda: Record<IdAyuda, boolean> = {
+    localidad: paso === 'config' && !localidad,
+    salida: paso === 'config' && !!localidad && !salida,
+    repartidores: paso === 'config' && !!localidad && !!salida,
+    cargar: paso === 'direcciones' && !faltaConfig,
+    revisar: paso === 'direcciones' && !faltaConfig && paradas.length > 0,
+    modos: paso === 'ruta' && !faltaConfig && !resultado,
+    enviar: paso === 'ruta' && !faltaConfig && !!resultado,
+  }
+  const mostrarBienvenida = ayudaAbierta || (!guia.bienvenidaVista && !guia.apagada)
+  const ayudaActual =
+    guia.apagada || mostrarBienvenida ? null : (ORDEN_AYUDAS.find((id) => condicionAyuda[id] && !guia.vistas.includes(id)) ?? null)
+  // Si un globito estuvo en pantalla y la persona hizo lo que explicaba (y por eso dejó
+  // de corresponder), cuenta como visto aunque no haya tocado "Entendido".
+  const ayudaMostrada = useRef<IdAyuda | null>(null)
+  useEffect(() => {
+    const anterior = ayudaMostrada.current
+    if (anterior && anterior !== ayudaActual && !condicionAyuda[anterior]) {
+      setGuia((g) => (g.vistas.includes(anterior) ? g : { ...g, vistas: [...g.vistas, anterior] }))
+    }
+    ayudaMostrada.current = ayudaActual
+  })
+
+  const contextoGuia = {
+    actual: ayudaActual,
+    entendido: (id: IdAyuda) => setGuia((g) => ({ ...g, vistas: [...g.vistas, id] })),
+    apagar: () => setGuia((g) => ({ ...g, apagada: true })),
+  }
+
   const pasos: { id: Paso; titulo: string; habilitado: boolean }[] = [
     { id: 'config', titulo: 'Configurar', habilitado: true },
     { id: 'direcciones', titulo: 'Direcciones', habilitado: !!(localidad && salida && activos.length) },
@@ -337,6 +428,7 @@ export default function App() {
   ]
 
   return (
+    <GuiaContexto.Provider value={contextoGuia}>
     <div className={`app ${vistaMapa ? 'ver-mapa' : ''}`}>
       <header className="cabecera">
         <div className="marca">
@@ -349,6 +441,9 @@ export default function App() {
             + Nuevo recorrido
           </button>
         )}
+        <button type="button" className="boton-ayuda" onClick={() => setAyudaAbierta(true)} aria-label="Ayuda" title="Ayuda">
+          ?
+        </button>
         <nav className="pasos">
           {pasos.map((p, i) => (
             <button
@@ -400,7 +495,18 @@ export default function App() {
 
           {paso === 'direcciones' && localidad && (
             <div className="paso">
-              <CargaDirecciones localidad={localidad} onAgregar={agregar} onAgregarUbicada={agregarUbicada} />
+              <Ayuda id="cargar" titulo="Cargá las direcciones">
+                Tres formas: <b>Tipear</b> (con sugerencias mientras escribís), <b>Pegar lista</b> (una por renglón, por
+                ejemplo copiada de WhatsApp) o <b>Importar</b> un Excel. El piso, el depto y las aclaraciones se separan
+                solos.
+              </Ayuda>
+              <CargaDirecciones localidad={localidad} onAgregar={(items) => agregar(items)} onAgregarUbicada={agregarUbicada} />
+              <Ayuda id="revisar" titulo="Revisá antes de seguir">
+                <span className="leyenda verde">Verde</span>: encontrada. <span className="leyenda ambar">Amarillo</span>:
+                aparece en varios lugares o es aproximada; elegí la opción correcta o tocá "Está bien así".{' '}
+                <span className="leyenda roja">Rojo</span>: no encontrada; corregí el texto o marcala en el mapa. Tocá una
+                dirección para verla en el mapa: la seleccionada se puede arrastrar.
+              </Ayuda>
               <RevisionDirecciones
                 paradas={paradas}
                 seleccionada={seleccionada}
@@ -510,11 +616,24 @@ export default function App() {
         </div>
       </main>
 
+      {mostrarBienvenida && (
+        <Bienvenida
+          desdeAyuda={ayudaAbierta}
+          onEmpezar={() => cerrarBienvenida(ayudaAbierta ? { apagada: false, vistas: [] } : {})}
+          onSaltar={() => cerrarBienvenida(ayudaAbierta ? {} : { apagada: true })}
+          onEjemplo={() => {
+            cerrarBienvenida(ayudaAbierta ? { apagada: false, vistas: [] } : {})
+            cargarEjemplo()
+          }}
+        />
+      )}
+      {cargandoEjemplo && <div className="cargando-ejemplo">Cargando el ejemplo…</div>}
       {dialogo}
 
       <button type="button" className="alternar-vista" onClick={() => setVistaMapa((v) => !v)}>
         {vistaMapa ? 'Ver lista' : 'Ver mapa'}
       </button>
     </div>
+    </GuiaContexto.Provider>
   )
 }

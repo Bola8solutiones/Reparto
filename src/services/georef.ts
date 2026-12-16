@@ -42,8 +42,13 @@ export async function obtenerLocalidades(provinciaId: string): Promise<Localidad
       censalId: l.localidad_censal.id as string,
       centroide: { lat: l.centroide.lat, lon: l.centroide.lon },
     }))
-  cacheLocalidades.set(provinciaId, lista)
-  return lista
+  // Georef a veces repite una ciudad: la "localidad simple" y una subdivisión con el mismo
+  // nombre y la misma zona (ej.: Bahía Blanca). Se deja una sola, la que coincide con la zona.
+  const unica = (l: Localidad) =>
+    l.id === l.censalId || !lista.some((o) => o !== l && o.nombre === l.nombre && o.censalId === l.censalId && o.id === o.censalId)
+  const depurada = lista.filter(unica)
+  cacheLocalidades.set(provinciaId, depurada)
+  return depurada
 }
 
 export interface DireccionApi {

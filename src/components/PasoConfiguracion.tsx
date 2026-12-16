@@ -5,6 +5,7 @@ import { BuscadorDireccion } from './BuscadorDireccion'
 import { geocodificar, limpiarDireccion } from '../services/geocodificar'
 import { colorRepartidor } from '../lib/colores'
 import { nuevoId } from '../lib/geo'
+import { Ayuda } from './Guia'
 
 interface Props {
   localidad: Localidad | null
@@ -61,12 +62,19 @@ export function PasoConfiguracion(p: Props) {
   return (
     <div className="paso">
       <section>
+        <Ayuda id="localidad" titulo="Empezá por acá">
+          Elegí la provincia y escribí el nombre de tu localidad. Las direcciones se van a buscar ahí.
+        </Ayuda>
         <h2>¿Dónde repartimos?</h2>
         <SelectorLocalidad localidad={p.localidad} onCambiar={p.onLocalidad} />
       </section>
 
       {p.localidad && (
         <section>
+          <Ayuda id="salida" titulo="¿Desde dónde salen?">
+            Escribí la dirección del depósito o de tu casa y elegí la sugerencia. También podés tocar el mapa o usar tu
+            ubicación. Si los repartidores vuelven al terminar, tildá la opción de abajo.
+          </Ayuda>
           <h2>Punto de salida</h2>
           <p className="tenue">Depósito, casa o desde donde arranca el reparto.</p>
           {p.salida ? (
@@ -109,6 +117,10 @@ export function PasoConfiguracion(p: Props) {
 
       {p.localidad && (
         <section>
+          <Ayuda id="repartidores" titulo="¿Quiénes reparten?">
+            Agregá a cada repartidor con su WhatsApp (es opcional, sirve para mandarle la ruta). Tildá los que salen
+            hoy: si son varios, la app reparte las entregas entre ellos.
+          </Ayuda>
           <h2>Repartidores</h2>
           <p className="tenue">Tildá los que salen hoy. Si son varios, las entregas se reparten entre ellos.</p>
           <ul className="repartidores">

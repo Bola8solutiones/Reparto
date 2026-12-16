@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { ModoReparto, Parada, PuntoSalida, Repartidor, Resultado } from '../types'
 import { colorRepartidor } from '../lib/colores'
 import { formatoDuracion, formatoKm } from '../lib/geo'
+import { Ayuda } from './Guia'
 import { enlaceWhatsApp, enlacesGoogleMaps, mensajeWhatsApp } from '../lib/enlaces'
 
 interface Props {
@@ -37,6 +38,12 @@ export function PasoRuta(p: Props) {
 
   return (
     <div className="paso">
+      <Ayuda id="modos" titulo="Armá la ruta">
+        {varios
+          ? 'Elegí cómo repartir entre los repartidores: parejo por paquetes, parejo por kilómetros o lo más eficiente. Después tocá "Calcular ruta".'
+          : 'Tocá "Calcular ruta" y la app busca el mejor orden de entrega.'}
+      </Ayuda>
+
       {varios && (
         <section>
           <h2>¿Cómo repartimos entre {activos.length} repartidores?</h2>
@@ -64,6 +71,10 @@ export function PasoRuta(p: Props) {
 
       {p.resultado && (
         <section>
+          <Ayuda id="enviar" titulo="¡Listo! Mandá la ruta">
+            Cada repartidor tiene su color en el mapa. Con <b>Enviar por WhatsApp</b> le llega la lista en orden con los
+            links para navegar en Google Maps. {varios && 'Podés cambiar la forma de repartir y recalcular para comparar.'}
+          </Ayuda>
           <h2>Resultado</h2>
           <ResumenTotal resultado={p.resultado} />
           <ul className="rutas">
